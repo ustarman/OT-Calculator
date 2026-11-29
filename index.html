@@ -43,6 +43,11 @@ textarea { width: 100%; padding: 10px 12px; border: 1.5px solid #ddd; border-rad
 .result-label { font-size: 14px; font-weight: 500; color: #222; }
 .result-value { font-size: 14px; font-weight: 500; color: #222; }
 .result-value.highlight { color: #cc0000; font-size: 18px; font-weight: 700; }
+.limit-error { background: #ffebee; border: 0.5px solid #ef9a9a; border-radius: 8px; padding: 10px 12px; font-size: 13px; color: #c62828; margin-top: 10px; display: none; }
+.dur-badge { font-size: 12px; font-weight: 600; color: #222; margin-left: 2px; }
+.dur-badge .dur-short { color: #c62828; font-weight: 500; }
+.info-note { background: #e3f2fd; border: 0.5px solid #90caf9; border-radius: 8px; padding: 10px 12px; font-size: 13px; color: #1565c0; margin-top: 10px; display: none; }
+.detail-info { background: #e3f2fd; border: 0.5px solid #90caf9; border-radius: 8px; padding: 10px 12px; font-size: 13px; color: #1565c0; margin-bottom: 1rem; }
 .notice { background: #fff8e1; border: 0.5px solid #ffe082; border-radius: 8px; padding: 10px 12px; font-size: 13px; color: #f57f17; margin-top: 10px; display: none; }
 .btn-save { width: 100%; padding: 14px; background: #cc0000; color: white; border: none; border-radius: 8px; font-size: 15px; font-weight: 500; cursor: pointer; margin-top: 0.5rem; display: flex; align-items: center; justify-content: center; gap: 8px; }
 .btn-save:active { opacity: 0.85; }
@@ -165,6 +170,10 @@ textarea { width: 100%; padding: 10px 12px; border: 1.5px solid #ddd; border-rad
   .result-row-extra { background: #332200; }
   .backup-reminder { background: #2a1a00; border-color: #664400; }
   .backup-reminder-text { color: #ffb74d; }
+  .dur-badge { color: #eee; }
+  .dur-badge .dur-short { color: #ff8a80; }
+  .info-note, .detail-info { background: #0d2238; border-color: #1f4b75; color: #90caf9; }
+  .limit-error { background: #3a0d0d; border-color: #6b1f1f; color: #ff8a80; }
   .notice, .detail-notice, .backup-tip { background: #2a2000; border-color: #554400; color: #ffcc80; }
   .cal-nav-btn { background: #2a2a2a; border-color: #444; color: #eee; }
   .cal-month-label { color: #eee; }
@@ -214,7 +223,7 @@ textarea { width: 100%; padding: 10px 12px; border: 1.5px solid #ddd; border-rad
         </div>
       </div>
       <div class="field-group">
-        <label class="field-label">Rostered Hours</label>
+        <label class="field-label">Rostered Hours <span class="dur-badge" id="dutyDur"></span></label>
         <div class="time-row">
           <div class="input-box">
             <div class="input-box-label">START</div>
@@ -235,7 +244,7 @@ textarea { width: 100%; padding: 10px 12px; border: 1.5px solid #ddd; border-rad
         </div>
       </div>
       <div class="field-group">
-        <label class="field-label">Actual Hours</label>
+        <label class="field-label">Actual Hours <span class="dur-badge" id="actualDur"></span></label>
         <div class="time-row">
           <div class="input-box">
             <div class="input-box-label">START</div>
@@ -275,6 +284,8 @@ textarea { width: 100%; padding: 10px 12px; border: 1.5px solid #ddd; border-rad
         <span class="result-value highlight" id="totalOT">--:--</span>
       </div>
       <div class="notice" id="notice">⚠️ Second meal break has been applied.</div>
+      <div class="info-note" id="ordinaryNote"></div>
+      <div class="limit-error" id="limitError">⛔ Shift cannot be longer than 13 hours (12 hours work + 2 meal breaks). Please check your times.</div>
     </div>
 
     <button class="btn-save" id="btnSave" onclick="saveEntry()">
@@ -403,6 +414,7 @@ textarea { width: 100%; padding: 10px 12px; border: 1.5px solid #ddd; border-rad
       </div>
     </div>
     <div class="detail-notice" id="detailNotice" style="display:none">⚠️ Second meal break has been applied.</div>
+    <div class="detail-info" id="detailInfo" style="display:none"></div>
     <div class="detail-notes" id="detailNotes" style="display:none"></div>
     <button class="btn-edit-full" id="detailEditBtn"><i class="ti ti-pencil"></i> Edit this entry</button>
     <button class="btn-delete-full" id="detailDeleteBtn"><i class="ti ti-trash"></i> Delete this entry</button>
@@ -500,6 +512,8 @@ function minsToHHMM(mins) {
 }
 
 // ── OT calculation ──
+const MAX_SPAN = 13 * 60; // 13h max = 12h work + 2 meal breaks
+const LIMIT_MSG = 'Shift cannot be longer than 13 hours (12 hours work + 2 meal breaks).\n\nPlease check your Duty and Actual times.';
 function calcOT(dutyStart, dutyFinish, actualStart, actualFinish) {
   let ds = parseTime(dutyStart), df = parseTime(dutyFinish);
   let as_ = parseTime(actualStart), af = parseTime(actualFinish);
@@ -510,21 +524,54 @@ function calcOT(dutyStart, dutyFinish, actualStart, actualFinish) {
   const actualDuration = af - as_;
   const rosteredOT = Math.max(0, dutyDuration - STANDARD);
   const mealDeduction = actualDuration > 630 ? 30 : 0;
-  const additionalOT = Math.max(0, actualDuration - dutyDuration - mealDeduction);
+  // Rule B: hours up to 7:51 are ordinary time. Extra OT only counts beyond
+  // the longer of the roster or 7:51.
+  const extraWorked = Math.max(0, actualDuration - dutyDuration - mealDeduction);
+  const additionalOT = Math.max(0, actualDuration - Math.max(dutyDuration, STANDARD) - mealDeduction);
+  const ordinaryExtra = extraWorked - additionalOT; // extra time paid as ordinary hours
   const totalOT = rosteredOT + additionalOT;
-  return { rosteredOT, additionalOT, totalOT, mealDeduction };
+  const overLimit = actualDuration > MAX_SPAN || dutyDuration > MAX_SPAN;
+  return { rosteredOT, additionalOT, totalOT, mealDeduction, overLimit, ordinaryExtra };
+}
+function spanMins(start, finish) {
+  if (!start || !finish) return null;
+  let s = parseTime(start), f = parseTime(finish);
+  if (f < s) f += 1440;
+  return f - s;
+}
+function ordinaryMsg(mins) {
+  return 'ℹ️ ' + minsToHHMM(mins) + ' worked over roster — paid as ordinary time (up to 7:51).';
+}
+function updateDurations() {
+  const STANDARD = 7 * 60 + 51;
+  [['dutyStart','dutyFinish','dutyDur', true], ['actualStart','actualFinish','actualDur', false]].forEach(([a, b, id, showShort]) => {
+    const m = spanMins(getTimeVal(a), getTimeVal(b));
+    const el = document.getElementById(id);
+    if (m === null) { el.innerHTML = ''; return; }
+    el.innerHTML = ': ' + minsToHHMM(m) + (showShort && m < STANDARD ? ' <span class="dur-short">(under 7:51)</span>' : '');
+  });
 }
 function updateCalc() {
+  updateDurations();
   const ds = getTimeVal('dutyStart');
   const df = getTimeVal('dutyFinish');
   const as_ = getTimeVal('actualStart');
   const af = getTimeVal('actualFinish');
+  const note = document.getElementById('ordinaryNote');
+  note.style.display = 'none';
   if (!ds || !df || !as_ || !af) return;
   const r = calcOT(ds, df, as_, af);
+  document.getElementById('limitError').style.display = r.overLimit ? 'block' : 'none';
+  if (r.overLimit) {
+    ['rosteredOT','additionalOT','totalOT'].forEach(id => document.getElementById(id).textContent = '--:--');
+    document.getElementById('notice').style.display = 'none';
+    return;
+  }
   document.getElementById('rosteredOT').textContent = minsToHHMM(r.rosteredOT);
   document.getElementById('additionalOT').textContent = minsToHHMM(r.additionalOT);
   document.getElementById('totalOT').textContent = minsToHHMM(r.totalOT);
   document.getElementById('notice').style.display = r.mealDeduction > 0 ? 'block' : 'none';
+  if (r.ordinaryExtra > 0) { note.textContent = ordinaryMsg(r.ordinaryExtra); note.style.display = 'block'; }
 }
 
 // ── IndexedDB ──
@@ -599,6 +646,9 @@ function resetEntryForm() {
   document.getElementById('additionalOT').textContent = '--:--';
   document.getElementById('totalOT').textContent = '--:--';
   document.getElementById('notice').style.display = 'none';
+  document.getElementById('limitError').style.display = 'none';
+  document.getElementById('ordinaryNote').style.display = 'none';
+  updateDurations();
   editingId = null;
   const btn = document.getElementById('btnSave');
   btn.innerHTML = '<i class="ti ti-device-floppy"></i> Save entry';
@@ -615,6 +665,7 @@ function saveEntry() {
   const notes = document.getElementById('notes').value;
   if (!date || !ds || !df || !as_ || !af) { showToast('Please fill in all fields.'); return; }
   const r = calcOT(ds, df, as_, af);
+  if (r.overLimit) { alert('⛔ ' + LIMIT_MSG); return; }
   const entries = getEntries();
 
   if (editingId) {
@@ -622,7 +673,7 @@ function saveEntry() {
     if (idx !== -1) {
       const dupDate = entries.some(e => e.date === date && e.id !== editingId);
       if (dupDate) { showToast('⚠️ Entry for this date already exists!'); return; }
-      entries[idx] = { ...entries[idx], date, dutyStart: ds, dutyFinish: df, actualStart: as_, actualFinish: af, notes, rosteredOT: r.rosteredOT, additionalOT: r.additionalOT, totalOT: r.totalOT, mealDeduction: r.mealDeduction };
+      entries[idx] = { ...entries[idx], date, dutyStart: ds, dutyFinish: df, actualStart: as_, actualFinish: af, notes, rosteredOT: r.rosteredOT, additionalOT: r.additionalOT, totalOT: r.totalOT, mealDeduction: r.mealDeduction, ordinaryExtra: r.ordinaryExtra };
       entries.sort((a, b) => b.date.localeCompare(a.date));
       saveEntries(entries);
       resetEntryForm();
@@ -631,7 +682,7 @@ function saveEntry() {
     }
   } else {
     if (entries.some(e => e.date === date)) { showToast('⚠️ Entry for this date already exists!'); return; }
-    const entry = { id: Date.now(), date, dutyStart: ds, dutyFinish: df, actualStart: as_, actualFinish: af, notes, rosteredOT: r.rosteredOT, additionalOT: r.additionalOT, totalOT: r.totalOT, mealDeduction: r.mealDeduction };
+    const entry = { id: Date.now(), date, dutyStart: ds, dutyFinish: df, actualStart: as_, actualFinish: af, notes, rosteredOT: r.rosteredOT, additionalOT: r.additionalOT, totalOT: r.totalOT, mealDeduction: r.mealDeduction, ordinaryExtra: r.ordinaryExtra };
     entries.unshift(entry);
     saveEntries(entries);
     resetEntryForm();
@@ -757,6 +808,9 @@ function openDetail(id) {
   document.getElementById('detailActualStart').textContent = entry.actualStart;
   document.getElementById('detailActualFinish').textContent = entry.actualFinish;
   document.getElementById('detailNotice').style.display = entry.mealDeduction ? 'block' : 'none';
+  const infoEl = document.getElementById('detailInfo');
+  if (entry.ordinaryExtra > 0) { infoEl.textContent = ordinaryMsg(entry.ordinaryExtra); infoEl.style.display = 'block'; }
+  else { infoEl.style.display = 'none'; }
   const notesEl = document.getElementById('detailNotes');
   if (entry.notes) { notesEl.textContent = entry.notes; notesEl.style.display = 'block'; }
   else { notesEl.style.display = 'none'; }
