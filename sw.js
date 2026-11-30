@@ -1,4 +1,4 @@
-const CACHE = 'ot-calculator-v21';
+const CACHE = 'ot-calculator-v22';
 const ASSETS = [
   '/OT-Calculator/',
   '/OT-Calculator/index.html',
