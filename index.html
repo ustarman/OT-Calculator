@@ -513,7 +513,17 @@ function minsToHHMM(mins) {
 
 // ── OT calculation ──
 const MAX_SPAN = 13 * 60; // 13h max = 12h work + 2 meal breaks
-const LIMIT_MSG = 'Shift cannot be longer than 13 hours (12 hours work + 2 meal breaks).\n\nPlease check your Duty and Actual times.';
+// Builds the over-13h message, naming which shift is too long and by how much.
+function limitMsg(r, sep) {
+  const parts = [];
+  if (r.dutyDuration > MAX_SPAN) parts.push('Rostered Hours entered: ' + minsToHHMM(r.dutyDuration));
+  if (r.actualDuration > MAX_SPAN) parts.push('Actual Hours entered: ' + minsToHHMM(r.actualDuration));
+  if (sep === '<br>') {
+    // On-screen box: bold first line, one idea per line
+    return '<b>' + parts.join('<br>') + '</b><br>Maximum allowed: 13:00<br>(12 hours work + 2 meal breaks)<br>Please check your Start and Finish times.';
+  }
+  return parts.join(sep) + sep + 'Maximum allowed: 13:00\n(12 hours work + 2 meal breaks)' + sep + 'Please check your Start and Finish times.';
+}
 function calcOT(dutyStart, dutyFinish, actualStart, actualFinish) {
   let ds = parseTime(dutyStart), df = parseTime(dutyFinish);
   let as_ = parseTime(actualStart), af = parseTime(actualFinish);
@@ -531,7 +541,7 @@ function calcOT(dutyStart, dutyFinish, actualStart, actualFinish) {
   const ordinaryExtra = extraWorked - additionalOT; // extra time paid as ordinary hours
   const totalOT = rosteredOT + additionalOT;
   const overLimit = actualDuration > MAX_SPAN || dutyDuration > MAX_SPAN;
-  return { rosteredOT, additionalOT, totalOT, mealDeduction, overLimit, ordinaryExtra };
+  return { rosteredOT, additionalOT, totalOT, mealDeduction, overLimit, ordinaryExtra, dutyDuration, actualDuration };
 }
 function spanMins(start, finish) {
   if (!start || !finish) return null;
@@ -561,7 +571,9 @@ function updateCalc() {
   note.style.display = 'none';
   if (!ds || !df || !as_ || !af) return;
   const r = calcOT(ds, df, as_, af);
-  document.getElementById('limitError').style.display = r.overLimit ? 'block' : 'none';
+  const limitEl = document.getElementById('limitError');
+  limitEl.style.display = r.overLimit ? 'block' : 'none';
+  if (r.overLimit) limitEl.innerHTML = '⛔ ' + limitMsg(r, '<br>');
   if (r.overLimit) {
     ['rosteredOT','additionalOT','totalOT'].forEach(id => document.getElementById(id).textContent = '--:--');
     document.getElementById('notice').style.display = 'none';
@@ -665,7 +677,7 @@ function saveEntry() {
   const notes = document.getElementById('notes').value;
   if (!date || !ds || !df || !as_ || !af) { showToast('Please fill in all fields.'); return; }
   const r = calcOT(ds, df, as_, af);
-  if (r.overLimit) { alert('⛔ ' + LIMIT_MSG); return; }
+  if (r.overLimit) { alert('⛔ ' + limitMsg(r, '\n\n')); return; }
   const entries = getEntries();
 
   if (editingId) {
