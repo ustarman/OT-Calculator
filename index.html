@@ -285,6 +285,7 @@ textarea { width: 100%; padding: 10px 12px; border: 1.5px solid #ddd; border-rad
       </div>
       <div class="notice" id="notice">⚠️ Second meal break has been applied.</div>
       <div class="info-note" id="ordinaryNote"></div>
+      <div class="notice" id="flyNotice"></div>
       <div class="limit-error" id="limitError">⛔ Shift cannot be longer than 13 hours (12 hours work + 2 meal breaks). Please check your times.</div>
     </div>
 
@@ -512,17 +513,25 @@ function minsToHHMM(mins) {
 }
 
 // ── OT calculation ──
-const MAX_SPAN = 13 * 60; // 13h max = 12h work + 2 meal breaks
-// Builds the over-13h message, naming which shift is too long and by how much.
+const STD_SPAN = 13 * 60;       // 13:00 = 12h work + 2 meal breaks
+const MAX_SPAN = 13 * 60 + 20;  // 13:20 = 12:20 work + 2 meal breaks (only if work fly is applied)
+// Builds the over-limit message, naming which hours are too long.
 function limitMsg(r, sep) {
   const parts = [];
   if (r.dutyDuration > MAX_SPAN) parts.push('Rostered Hours entered: ' + minsToHHMM(r.dutyDuration));
   if (r.actualDuration > MAX_SPAN) parts.push('Actual Hours entered: ' + minsToHHMM(r.actualDuration));
   if (sep === '<br>') {
     // On-screen box: bold first line, one idea per line
-    return '<b>' + parts.join('<br>') + '</b><br>Maximum allowed: 13:00<br>(12 hours work + 2 meal breaks)<br>Please check your Start and Finish times.';
+    return '<b>' + parts.join('<br>') + '</b><br>Maximum allowed: 13:00<br>(12 hours work + 2 meal breaks)<br>Up to 13:20 only if work fly is applied.<br>Please check your Start and Finish times.';
   }
-  return parts.join(sep) + sep + 'Maximum allowed: 13:00\n(12 hours work + 2 meal breaks)' + sep + 'Please check your Start and Finish times.';
+  return parts.join(sep) + sep + 'Maximum allowed: 13:00\n(12 hours work + 2 meal breaks)\nUp to 13:20 only if work fly is applied.' + sep + 'Please check your Start and Finish times.';
+}
+// Message for 13:01-13:20: allowed only if work fly is applied.
+function flyMsg(r) {
+  const parts = [];
+  if (r.dutyDuration > STD_SPAN) parts.push('Rostered Hours entered: ' + minsToHHMM(r.dutyDuration));
+  if (r.actualDuration > STD_SPAN) parts.push('Actual Hours entered: ' + minsToHHMM(r.actualDuration));
+  return '⚠️ <b>' + parts.join('<br>') + '</b><br>Over 13:00 — only if work fly is applied.<br>(max 12:20 work + 2 meal breaks)';
 }
 function calcOT(dutyStart, dutyFinish, actualStart, actualFinish) {
   let ds = parseTime(dutyStart), df = parseTime(dutyFinish);
@@ -541,7 +550,8 @@ function calcOT(dutyStart, dutyFinish, actualStart, actualFinish) {
   const ordinaryExtra = extraWorked - additionalOT; // extra time paid as ordinary hours
   const totalOT = rosteredOT + additionalOT;
   const overLimit = actualDuration > MAX_SPAN || dutyDuration > MAX_SPAN;
-  return { rosteredOT, additionalOT, totalOT, mealDeduction, overLimit, ordinaryExtra, dutyDuration, actualDuration };
+  const flyZone = !overLimit && (actualDuration > STD_SPAN || dutyDuration > STD_SPAN);
+  return { rosteredOT, additionalOT, totalOT, mealDeduction, overLimit, flyZone, ordinaryExtra, dutyDuration, actualDuration };
 }
 function spanMins(start, finish) {
   if (!start || !finish) return null;
@@ -569,8 +579,12 @@ function updateCalc() {
   const af = getTimeVal('actualFinish');
   const note = document.getElementById('ordinaryNote');
   note.style.display = 'none';
+  document.getElementById('flyNotice').style.display = 'none';
   if (!ds || !df || !as_ || !af) return;
   const r = calcOT(ds, df, as_, af);
+  const flyEl = document.getElementById('flyNotice');
+  flyEl.style.display = r.flyZone ? 'block' : 'none';
+  if (r.flyZone) flyEl.innerHTML = flyMsg(r);
   const limitEl = document.getElementById('limitError');
   limitEl.style.display = r.overLimit ? 'block' : 'none';
   if (r.overLimit) limitEl.innerHTML = '⛔ ' + limitMsg(r, '<br>');
@@ -660,6 +674,7 @@ function resetEntryForm() {
   document.getElementById('notice').style.display = 'none';
   document.getElementById('limitError').style.display = 'none';
   document.getElementById('ordinaryNote').style.display = 'none';
+  document.getElementById('flyNotice').style.display = 'none';
   updateDurations();
   editingId = null;
   const btn = document.getElementById('btnSave');
